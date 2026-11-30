@@ -4,7 +4,7 @@ Instead of backtracking on untyped trees (`CPSException`) or splitting type infe
 
 ## `cpsLib` — Runtime & Type Representation
 
-Source: [CPS.scala](cpsLib/src/main/scala/cps/CPS.scala)
+Sources: [CPS.scala](cpsLib/src/main/scala/cps/CPS.scala), [ScopedCps.scala](cpsLib/src/main/scala/cps/ScopedCps.scala)
 
 - **Zero-allocation `opaque type CPS[M, +A] = Any`** (*Deprecating the Observer Pattern*, Appendix A):
   - Pure values produced by `shiftUnit(x)` are stored unboxed directly as `x` with zero wrapper allocation whenever `x` is not itself an internal `Suspended`/`Escaped` sentinel.
@@ -17,6 +17,12 @@ Source: [CPS.scala](cpsLib/src/main/scala/cps/CPS.scala)
     - Level 2: `A cps (R1 cps R2)` (`CPS2[R2, R1, A]`)
     - Level 3: `A cps (R1 cps (R2 cps R3))` (`CPS3[R3, R2, R1, A]`)
   - First-class (reified) computations carry `@uncps`: `(A cps M) @uncps`.
+- **Capture-aware CPS signatures (`language.experimental.captureChecking`)**:
+  - `shift`, `flatMapCps`, `mapCps`, `lift`, `reify`, `reset`, `whileLoop*`, `tryCatch`, and `tryFinally` propagate capture sets (`(A cps M)^{c}`) transparently for capture-checked clients while remaining 100% compatible with non-CC code.
+- **Scoped continuations & direct-jump primitives** ([ScopedCps.scala](cpsLib/src/main/scala/cps/ScopedCps.scala)):
+  - `Jump[R]` / `withJump` (`caps.Control` + `scala.util.boundary`): 0-shot, non-escaping abortive continuations compiled directly to jumps (zero CPS closures).
+  - `LocalCont[A, M]` / `shiftLocal` (`caps.Control`): multi-shot, non-escaping continuations backed by a LIFO reusable stack pool (`LocalContStack`).
+  - `OneShotCont[A, M]` / `shiftOneShot` (`caps.Capability` + `@consume def resume` under `separationChecking`): affine (at-most-1-shot) and non-escaping continuations reclaimed *before* invoking `k(a)`, using O(1) stack slots even across chained shifts inside a single `reset`.
 - **Primitives & combinators**:
   - Core primitives: `shiftUnit`, `shift`, `lift`, `reify`, `@uncps`, and multi-level `reset` resolved via `Resettable[M, R]`.
   - Control-flow combinators:
@@ -53,7 +59,7 @@ Sources: [CpsPlugin.scala](cpsPlugin/src/main/scala/cps/plugin/CpsPlugin.scala),
 
 - **`cpsSeparateLib`** ([SeparateLib.scala](cpsSeparateLib/src/main/scala/cpsseplib/SeparateLib.scala)):
   - Precompiled in a separate compilation unit with `-Xplugin` and `-Ycheck:all`, verifying TASTy round-tripping of opaque `CPS`, infix `A cps M`, unannotated inferred return types, `@uncps`, `CPS2`/`CPS3`, `=> A cps M`, `while`, and `try`/`catch`.
-- **`cpsTests`** (`240` positive assertions, compiled with `-Xplugin` and `-Ycheck:all`):
-  - Covers infix `A cps M` & union branches, unannotated defs/lambdas, minimal/zero-annotation inference, zero-allocation `opaque type CPS` & `Escaped` nesting, CBV order, ICFP 2009 examples, Reverse-Mode AD (1st & Level-2 2nd derivatives), `while` loops (up to 1,000,000 iterations on the Appendix A fast path & Level-2 `while`), `try`/`catch`/`finally`, symbolic execution & abstract interpretation, overloaded/polymorphic call-site inference, separate compilation, algebraic effects & handlers (Level 1–3), and probabilistic programming (exact enumeration, importance sampling, SMC particle filtering).
-- **`cpsNegTests`** ([NegativeTests.scala](cpsNegTests/src/main/scala/NegativeTests.scala), `28` negative tests):
-  - Invokes `dotty.tools.dotc.Driver` with `-Xplugin` and `-Ycheck:all` on ill-typed CPS programs, asserting each fails cleanly with the expected diagnostic.
+- **`cpsTests`** (`278` positive assertions, compiled with `-Xplugin` and `-Ycheck:all`):
+  - Covers infix `A cps M` & union branches, unannotated defs/lambdas, minimal/zero-annotation inference, zero-allocation `opaque type CPS` & `Escaped` nesting, CBV order, ICFP 2009 examples, Reverse-Mode AD (1st & Level-2 2nd derivatives), `while` loops (up to 1,000,000 iterations on the Appendix A fast path & Level-2 `while`), `try`/`catch`/`finally`, symbolic execution & abstract interpretation, overloaded/polymorphic call-site inference, separate compilation, algebraic effects & handlers (Level 1–3), probabilistic programming (exact enumeration, importance sampling, SMC particle filtering), and **Capture Checking & Separation Checking** ([CaptureCheckingTests.scala](cpsTests/src/main/scala/CaptureCheckingTests.scala)).
+- **`cpsNegTests`** ([NegativeTests.scala](cpsNegTests/src/main/scala/NegativeTests.scala), `41` negative tests):
+  - Invokes `dotty.tools.dotc.Driver` with `-Xplugin` and `-Ycheck:all` on ill-typed CPS & capture/separation-checked programs, asserting each fails cleanly with the expected diagnostic (including escaping `LocalCont`/`OneShotCont`/`Jump`/`Arena`, `shift` inside `withArena` with `reset` outside, and double/loop invocation of `@consume` `OneShotCont`).

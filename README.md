@@ -1,11 +1,12 @@
 # scala3-cps-plugin
 
-Direct-style **delimited continuations** (`shift`/`reset`) for Scala 3, implemented as a single-pass, type-directed selective CPS compiler plugin (`ResearchPlugin`).
+Direct-style **delimited continuations** (`shift`/`reset`) for Scala 3, implemented as a single-pass, type-directed selective CPS compiler plugin (`ResearchPlugin`) with **Capture Checking** and **Separation Checking** support for scoped continuations and direct jumps.
 
 Highlights:
 - **Infix `A cps M` syntax** (`infix type cps[+A, M] = CPS[M, A]`) with minimal or zero type annotations at call sites
 - **Full Danvy–Filinski CPS hierarchy** (`A cps R1`, `A cps (R1 cps R2)`, `A cps (R1 cps (R2 cps R3))`, ...) with automatic lifting
 - **Zero-allocation fast path** (`opaque type CPS[M, +A] = Any`) and native O(1)-stack `while` loops when no `shift` suspends dynamically
+- **Scala 3 Capture & Separation Checking** (`withJump` direct jumps, `shiftLocal` LIFO stack-allocated continuations, `shiftOneShot` `@consume` affine continuations, and capture-tracked `(A cps M)^{c}` for scoped resources)
 - Full support for **`if`**, **`match`** (with covariant union types), **`while`**, **`try`/`catch`/`finally`**, **overloading**, and **separate compilation**
 
 For compiler and runtime internals, see [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -18,11 +19,12 @@ Requires **JDK 17+**, **sbt**, and **Scala `3.7.3-RC1-bin-20250728-95b37a7-NIGHT
 
 ### 1. Publish locally
 
-Clone this repository and publish `cps-lib` and `cps-plugin` to your local Ivy cache:
+Clone this repository (check out `cps-cc` for capture-checking support, or `main` without it) and publish `cps-lib` and `cps-plugin` to your local Ivy cache:
 
 ```bash
 git clone https://github.com/TiarkRompf/scala3-cps-plugin.git
 cd scala3-cps-plugin
+git checkout cps-cc
 sbt publishLocal
 ```
 
@@ -49,7 +51,7 @@ import cps.*
 
 ## Running the Test Suites
 
-To build the plugin and run all positive (`240` assertions) and negative (`28` compiler-rejection tests) suites under `-Ycheck:all`:
+To build the plugin and run all positive (`278` assertions) and negative (`41` compiler-rejection tests) suites under `-Ycheck:all`:
 
 ```bash
 sbt "cpsTests/run" "cpsNegTests/run"
@@ -141,8 +143,8 @@ Effects compose across levels of the CPS hierarchy with **no monad transformers*
 ```scala
 import cps.*
 
-def get[S, R]: S cps (S => (S, R))             = shift(k => s => k(s)(s))
-def put[S, R](s: S): Unit cps (S => (S, R))    = shift(k => _ => k(())(s))
+def get[S, R]: S cps (S => (S, R))          = shift(k => s => k(s)(s))
+def put[S, R](s: S): Unit cps (S => (S, R)) = shift(k => _ => k(())(s))
 def handleState[S, R](init: S)(body: => R cps (S => (S, R))): (S, R) =
   reset[S => (S, R), S => (S, R)] { val r = body; (s: S) => (s, r) }(init)
 
@@ -177,10 +179,10 @@ def inferExact[R](model: => R cps Dist[R]): Map[R, Double] =
 
 // Monty Hall: switching wins with exact probability 2/3
 val winProb = inferExact[Boolean] {
-  val doors  = List(0, 1, 2)
-  val prize  = uniform(doors)
-  val choice = 0
-  val opened = uniform(doors.filter(d => d != prize && d != choice))
+  val doors    = List(0, 1, 2)
+  val prize    = uniform(doors)
+  val choice   = 0
+  val opened   = uniform(doors.filter(d => d != prize && d != choice))
   val switched = doors.find(d => d != choice && d != opened).get
   switched == prize
 }(true) // 0.6666666666666666
@@ -209,15 +211,53 @@ val sum = reset[Int, Int] {
 
 See [ControlFlowTests.scala](cpsTests/src/main/scala/ControlFlowTests.scala) and [SymExecTests.scala](cpsTests/src/main/scala/SymExecTests.scala) (CPS-driven symbolic execution & abstract interpretation).
 
+### 7. Capture Checking & Separation Checking (Scoped Continuations & Jumps)
+
+With Scala 3's `captureChecking` and `separationChecking`, [ScopedCps.scala](cpsLib/src/main/scala/cps/ScopedCps.scala) enforces continuation lifetimes and shot counts statically:
+
+```scala
+import language.experimental.captureChecking
+import language.experimental.separationChecking
+import cps.*
+
+// 1. Direct-jump abortive continuation (0-shot, non-escaping, zero CPS closures)
+def fastProd(xs: List[Int]): Int = withJump[Int] { exit =>
+  def loop(rem: List[Int]): Int = rem match
+    case Nil    => 1
+    case 0 :: _ => exit.abort(0)
+    case h :: t => h * loop(t)
+  loop(xs)
+}
+
+// 2. Multi-shot, non-escaping continuation backed by a LIFO stack pool
+def pairs(target: Int): List[(Int, Int)] =
+  def chooseLocal[A](xs: List[A]): A cps List[(Int, Int)] =
+    shiftLocal[List[(Int, Int)], A](k => xs.flatMap(a => k(a)))
+  reset[List[(Int, Int)], List[(Int, Int)]] {
+    val x = chooseLocal(List(1, 2, 3, 4))
+    val y = chooseLocal(List(3, 4, 5, 6))
+    if x + y == target then List((x, y)) else Nil
+  }
+
+// 3. Affine (at-most-1-shot) + non-escaping continuation (`@consume def resume`)
+//    Statically rejects both escaping `k` AND calling `k.resume` twice or in a loop!
+val affineSum = reset[Int, Int] {
+  val x = shiftOneShot[Int, Int](k => k.resume(20) + 1)
+  x * 2
+} // 41
+```
+
+Capture sets also propagate through `(A cps M)^{c}` so scoped resources (like an `Arena`) can be used safely across `shift`, `while`, `if`, and local `reify`, while escaping past `withArena` is rejected at compile time. See [CaptureCheckingTests.scala](cpsTests/src/main/scala/CaptureCheckingTests.scala) and [NegativeTests.scala](cpsNegTests/src/main/scala/NegativeTests.scala).
+
 ---
 
 ## Repository Layout
 
 | Path | Description |
 | --- | --- |
-| [cpsLib/](cpsLib/src/main/scala/cps/CPS.scala) | Zero-allocation `opaque type CPS[M, +A]`, `A cps M` infix sugar, `shift`/`reset`/`lift`/`reify`, and control-flow combinators |
+| [cpsLib/](cpsLib/src/main/scala/cps/) | Zero-allocation `opaque type CPS[M, +A]`, `A cps M` infix sugar, capture-aware primitives, and [ScopedCps.scala](cpsLib/src/main/scala/cps/ScopedCps.scala) (`withJump`, `shiftLocal`, `shiftOneShot`) |
 | [cpsPlugin/](cpsPlugin/src/main/scala/cps/plugin/) | Scala 3 `ResearchPlugin` (`CpsPlugin`, `CpsTyperPhase`, `CpsTyper`) |
 | [cpsSeparateLib/](cpsSeparateLib/src/main/scala/cpsseplib/SeparateLib.scala) | Separate compilation & TASTy round-trip test library |
-| [cpsTests/](cpsTests/src/main/scala/CpsTests.scala) | Positive test & example suite (`240` assertions) |
-| [cpsNegTests/](cpsNegTests/src/main/scala/NegativeTests.scala) | Negative compiler-rejection test suite (`28` tests) |
+| [cpsTests/](cpsTests/src/main/scala/CpsTests.scala) | Positive test & example suite (`278` assertions) |
+| [cpsNegTests/](cpsNegTests/src/main/scala/NegativeTests.scala) | Negative compiler-rejection test suite (`41` tests) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Detailed compiler & runtime architecture |

@@ -500,5 +500,8 @@ object CpsTests:
     // 18. Probabilistic Programming (Exact Enumeration, Importance Sampling, SMC Particle Filter)
     PplTests.runAll([A] => (name: String, actual: A, expected: A) => check(name, actual, expected))
 
+    // 19. Capture Checking & Separation Checking (direct jumps, stack-allocated & one-shot continuations)
+    CaptureCheckingTests.runAll([A] => (name: String, actual: A, expected: A) => check(name, actual, expected))
+
     println(s"\nSummary: $passed passed, $failed failed.")
     if failed > 0 then sys.exit(1)

@@ -338,6 +338,233 @@ object NegativeTests:
         |    return shiftUnit[Int, Int](1)
       """.stripMargin,
       expectedErrorSubstrings = List("`return` expressions are not supported inside CPS computations")
+    ),
+    // -------------------------------------------------------------------------
+    // Capture Checking & Separation Checking negative tests
+    // -------------------------------------------------------------------------
+    NegCase(
+      name = "cc: escaping LocalCont via returned pure thunk rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import cps.*
+        |object Neg29:
+        |  def bad(): () -> Int =
+        |    reset[() -> Int, () -> Int] {
+        |      val x = shiftLocal[() -> Int, Int] { k => () => k(42)() }
+        |      () => x
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("() ->{k} Int", "() -> Int")
+    ),
+    NegCase(
+      name = "cc: escaping LocalCont into pure coroutine Step.Yield rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import cps.*
+        |object Neg30:
+        |  enum Step:
+        |    case Done(r: Int)
+        |    case Yield(v: Int, next: () -> Step)
+        |  def bad(): Step =
+        |    reset[Step, Step] {
+        |      val x = shiftLocal[Step, Int] { k => Step.Yield(1, () => k(42)) }
+        |      Step.Done(x)
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("LocalCont", "Neg30.Step^?", "Required:")
+    ),
+    NegCase(
+      name = "cc: escaping LocalCont into outer mutable var rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import cps.*
+        |object Neg31:
+        |  def bad(): Int =
+        |    var saved: Int => Int = x => x
+        |    reset[Int, Int] {
+        |      val x = shiftLocal[Int, Int] { k =>
+        |        saved = a => k(a)
+        |        0
+        |      }
+        |      x + 1
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("LocalCont")
+    ),
+    NegCase(
+      name = "cc: returning LocalCont directly inside Option[LocalCont] rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import cps.*
+        |object Neg32:
+        |  def bad(): Option[LocalCont[Int, Option[Any]]] =
+        |    reset[Option[LocalCont[Int, Option[Any]]], Option[LocalCont[Int, Option[Any]]]] {
+        |      val x = shiftLocal[Option[LocalCont[Int, Option[Any]]], Int] { k => Some(k) }
+        |      None
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("captures the root capability `cap`", "LocalCont")
+    ),
+    NegCase(
+      name = "cc/sep: double-resuming OneShotCont rejected by separation checking",
+      code = """
+        |import language.experimental.captureChecking
+        |import language.experimental.separationChecking
+        |import cps.*
+        |object Neg33:
+        |  def bad(): Int =
+        |    reset[Int, Int] {
+        |      val x = shiftOneShot[Int, Int] { k =>
+        |        k.resume(1) + k.resume(2)
+        |      }
+        |      x + 1
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("Separation failure", "@consume")
+    ),
+    NegCase(
+      name = "cc/sep: resuming OneShotCont inside a while loop rejected by separation checking",
+      code = """
+        |import language.experimental.captureChecking
+        |import language.experimental.separationChecking
+        |import cps.*
+        |object Neg34:
+        |  def bad(): Int =
+        |    reset[Int, Int] {
+        |      val x = shiftOneShot[Int, Int] { k =>
+        |        var i = 0
+        |        var acc = 0
+        |        while i < 2 do
+        |          acc += k.resume(i)
+        |          i += 1
+        |        acc
+        |      }
+        |      x + 1
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("Separation failure", "appears in a loop")
+    ),
+    NegCase(
+      name = "cc/sep: resuming OneShotCont in condition and then-branch rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import language.experimental.separationChecking
+        |import cps.*
+        |object Neg34b:
+        |  def bad(): Int =
+        |    reset[Int, Int] {
+        |      val x = shiftOneShot[Int, Int] { k =>
+        |        if k.resume(1) > 0 then k.resume(2) else 0
+        |      }
+        |      x + 1
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("Separation failure", "no longer available")
+    ),
+    NegCase(
+      name = "cc/sep: escaping OneShotCont via returned closure rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import language.experimental.separationChecking
+        |import cps.*
+        |object Neg35:
+        |  def bad(): () -> Int =
+        |    reset[() -> Int, () -> Int] {
+        |      val x = shiftOneShot[() -> Int, Int] { k => () => k.resume(42)() }
+        |      () => x
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("() ->{k} Int", "() -> Int")
+    ),
+    NegCase(
+      name = "cc: escaping Jump capability via returned closure rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import cps.*
+        |object Neg36:
+        |  def bad(): () -> Int =
+        |    withJump[() -> Int] { exit =>
+        |      () => exit.abort(() => 42)
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("() ->{exit} Int", "() -> Int")
+    ),
+    NegCase(
+      name = "cc: escaping Jump capability via reified CPS computation rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import cps.*
+        |object Neg37:
+        |  def bad(): (Int cps Int)^ =
+        |    withJump[(Int cps Int)^] { exit =>
+        |      reify {
+        |        val x = shiftLocal[Int, Int](k => k(10))
+        |        exit.abort(shiftUnit[Int, Int](x))
+        |      }
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("cannot")
+    ),
+    NegCase(
+      name = "cc: escaping scoped Arena via reify past withArena rejected",
+      code = """
+        |import language.experimental.captureChecking
+        |import scala.caps.*
+        |import scala.caps.unsafe.untrackedCaptures
+        |import cps.*
+        |object Neg38:
+        |  final class Arena extends caps.Sharable:
+        |    @untrackedCaptures private var n = 0
+        |    def alloc(x: Int): Int = { n += x; n }
+        |  def withArena[R](body: Arena => R): R = body(new Arena)
+        |  def bad(): (Int cps Int)^ =
+        |    withArena { arena =>
+        |      reify {
+        |        val x = shiftLocal[Int, Int](k => k(arena.alloc(1)))
+        |        x + arena.alloc(2)
+        |      }
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("cps.CPS[Int, Int]^{arena}", "cannot be included in outer capture set")
+    ),
+    NegCase(
+      name = "cc: shifting inside withArena when reset is outside withArena rejected (prevents use-after-close)",
+      code = """
+        |import language.experimental.captureChecking
+        |import scala.caps.*
+        |import scala.caps.unsafe.untrackedCaptures
+        |import cps.*
+        |object Neg39:
+        |  final class Arena extends caps.Sharable:
+        |    @untrackedCaptures private var n = 0
+        |    def alloc(x: Int): Int = { n += x; n }
+        |  def withArena[R](body: Arena => R): R = body(new Arena)
+        |  def bad(): Int =
+        |    reset[Int, Int] {
+        |      withArena { arena =>
+        |        val x = shiftLocal[Int, Int](k => k(arena.alloc(1)))
+        |        x + arena.alloc(2)
+        |      }
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("arena", "cannot be included in outer capture set")
+    ),
+    NegCase(
+      name = "cc: standard shift continuation cannot escape into pure coroutine Step.Yield",
+      code = """
+        |import language.experimental.captureChecking
+        |import cps.*
+        |object Neg40:
+        |  enum Step:
+        |    case Done(r: Int)
+        |    case Yield(v: Int, next: () -> Step)
+        |  def bad(): Step =
+        |    reset[Step, Step] {
+        |      val x = shift[Step, Int](k => Step.Yield(1, () => k(42)))
+        |      Step.Done(x)
+        |    }
+      """.stripMargin,
+      expectedErrorSubstrings = List("Neg40.Step^?", "Required:")
     )
   )
 
