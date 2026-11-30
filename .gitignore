@@ -1,0 +1,13 @@
+target/
+project/target/
+project/project/
+.bloop/
+.bsp/
+.metals/
+.scala-build/
+.idea/
+.vscode/
+*.class
+*.tasty
+*.log
+.DS_Store
