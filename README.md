@@ -1,37 +1,223 @@
 # scala3-cps-plugin
 
-A standalone Scala 3 `ResearchPlugin` implementing **single-pass, type-directed selective CPS conversion** with full support for the **Danvy–Filinski CPS hierarchy** and **polymorphic answer types**.
+Direct-style **delimited continuations** (`shift`/`reset`) for Scala 3, implemented as a single-pass, type-directed selective CPS compiler plugin (`ResearchPlugin`).
 
-## Architecture
+Highlights:
+- **Infix `A cps M` syntax** (`infix type cps[+A, M] = CPS[M, A]`) with minimal or zero type annotations at call sites
+- **Full Danvy–Filinski CPS hierarchy** (`A cps R1`, `A cps (R1 cps R2)`, `A cps (R1 cps (R2 cps R3))`, ...) with automatic lifting
+- **Zero-allocation fast path** (`opaque type CPS[M, +A] = Any`) and native O(1)-stack `while` loops when no `shift` suspends dynamically
+- Full support for **`if`**, **`match`** (with covariant union types), **`while`**, **`try`/`catch`/`finally`**, **overloading**, and **separate compilation**
 
-Instead of backtracking on untyped trees (`CPSException`) or splitting inference from a separate post-typer CPS phase, the plugin replaces Scala 3's `TyperPhase` with `CpsTyperPhase` and installs `CpsTyper` (`extends Typer`):
+For compiler and runtime internals, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
-- **`cpsLib`** ([CPS.scala](cpsLib/src/main/scala/cps/CPS.scala)):
-  - **Zero-allocation `opaque type CPS[M, +A] = Any`** (*Deprecating the Observer Pattern*, Appendix A): pure `shiftUnit(x)` values are stored unboxed directly as `x` with zero wrapper allocation (`Escaped` tags nested first-class `Suspended`/`Escaped` values to preserve exact bijection for all `A`), and `flatMap`/`map`/`lift` stay on the zero-allocation trivial fast path whenever no `shift` suspends dynamically.
-  - **Infix type sugar `infix type cps[+A, M] = CPS[M, A]`**: write `A cps M` (with precedence strictly between `=>` and `|`/`&`, so `A => B cps M` and `Int | String cps String` need no parens), Level 2 `A cps (R1 cps R2)`, Level 3 `A cps (R1 cps (R2 cps R3))`, and reified `(A cps M) @uncps`.
-  - Left-nested tower answer types: Level 1 `A cps R1` (`CPS[R1, A]`), Level 2 `A cps (R1 cps R2)` (`CPS2[R2, R1, A]`), Level 3 `A cps (R1 cps (R2 cps R3))` (`CPS3[R3, R2, R1, A]`)
-  - Primitives: `shiftUnit`, `shift`, `lift`, `reify`, `@uncps`, and multi-level `reset` via `Resettable[M, R]`
-  - Control-flow combinators: `whileLoopPureCond` / `whileLoopPureBody` / `whileLoop` (O(1) stack native JVM `while` loop whenever iterations stay `isTrivial`, suspending via `flatMap` only on dynamic `shift`), plus `tryCatch` and `tryFinally` (protecting outer continuations from being intercepted by inner `catch`/`finally` handlers, nesting arbitrarily deep)
-- **`cpsPlugin`** ([CpsPlugin.scala](cpsPlugin/src/main/scala/cps/plugin/CpsPlugin.scala), [CpsTyperPhase.scala](cpsPlugin/src/main/scala/cps/plugin/CpsTyperPhase.scala), [CpsTyper.scala](cpsPlugin/src/main/scala/cps/plugin/CpsTyper.scala)):
-  - **Single-pass `CpsFrame`**: each method, lambda (`$anonfun`), `lazy val`, `if` branch, `match` case, `while` condition/body, `try`/`catch`/`finally` clause, and `CPS`-typed argument (e.g., `reset { ... }`, `reify(...)`, `=> CPS[M, A]`) opens an isolated `CpsFrame`.
-  - **Non-tail unwrapping & soundness guards**: in `typedUnadapted` and `adapt`, any non-tail `CPS[M, A]` expression (unless `@uncps`, expected `CPS`, or a CPS extension method such as `.run`/`.flatMap`/`.map`/`.isTrivial`/`.getTrivial`) allocates a fresh placeholder symbol `cps$k: A`, records `FrameEntry.Bind`, and immediately returns `ref(cps$k)`. Tail `CPS[M, A]` values are never silently discarded to `Unit`; shifts cannot escape pure by-name arguments (`=> T`), pattern-match guards, or coexist with early `return`.
-  - **Exact left-to-right CBV order**: `typedBlock` interleaves statements with `Bind`s in source order; `typedApply` lifts earlier non-trivial receivers, curried parameter lists, positional/varargs arguments (`List`, `Vector`, `s"..."`), and reconstructs exact source order across reordered named arguments; `typedAssign` lifts effectful field-assignment receivers; right-associative infix operators preserve left-to-right CBV order; short-circuit `&&` and `||` desugar to `if`.
-  - **Control flow (`while` and `try`/`catch`/`finally`)**: `typedWhileDo` lowers CPS loops to `CPS.whileLoopPureCond`/`whileLoopPureBody`/`whileLoop` (staying a plain JVM `while` when pure); `typedCpsTry`/`typedCpsParsedTry` lower CPS `try`/`catch`/`finally` to `CPS.tryCatch`/`CPS.tryFinally` (staying a plain `tpd.Try` when pure); `typedIf` and `typedMatchFinish` combine branch value types covariantly inside `CPS[M, A1 | A2]`.
-  - **Speculative typing & overload resolution**: every `FrameEntry` records its `TyperState`; entries produced during non-committable `explore` are tracked per `(TyperState, specArg)` and promoted in exact source order if `FunProto.cacheTypedArg` reuses the typed tree for the winning overload.
-  - **CPS hierarchy lifting**: on frame exit, `suffixJoin` computes the deepest compatible answer type across all `Bind`s, tail, and expected `CPS`, recursively inserting `CPS.lift` for strict suffixes and folding right-to-left into `flatMapCps` / `shiftUnit` with `changeNonLocalOwners` hygiene.
-  - **Polymorphic & unannotated inference**: `simplify` locks uninstantiated CPS answer-type `TypeVar`s for the lifetime of the enclosing `CpsFrame`; `answerTypeHint` propagates concrete and partially-defined answer types (e.g. `Int => ?R`, `reset`'s `?M` bounds, `inheritedMHint`) into `shift(...)` and polymorphic ops like `ask`/`get`; `adapt` preserves expected `CPS[M, A]` across polymorphic 0-arg references and implicit `(using ...)` calls (including nested unannotated `reset { reset { ... } }`); `typedFunctionValue` permits unannotated `k: ?A => ?M` inside `shift(k => ...)`.
-- **`cpsSeparateLib`** ([SeparateLib.scala](cpsSeparateLib/src/main/scala/cpsseplib/SeparateLib.scala)):
-  - Precompiled library built in a separate compilation unit with `-Xplugin` and `-Ycheck:all`, verifying TASTy round-tripping of opaque `CPS`, infix `A cps M`, unannotated inferred return types, `@uncps`, `CPS2`/`CPS3`, `=> A cps M`, `while`, and `try`/`catch`.
-- **`cpsTests`** ([CpsTests.scala](cpsTests/src/main/scala/CpsTests.scala), [InferenceTests.scala](cpsTests/src/main/scala/InferenceTests.scala), [Icfp2009Tests.scala](cpsTests/src/main/scala/Icfp2009Tests.scala), [BackpropTests.scala](cpsTests/src/main/scala/BackpropTests.scala), [ControlFlowTests.scala](cpsTests/src/main/scala/ControlFlowTests.scala), [SymExecTests.scala](cpsTests/src/main/scala/SymExecTests.scala), [EdgeCaseTests.scala](cpsTests/src/main/scala/EdgeCaseTests.scala), [EffectsTests.scala](cpsTests/src/main/scala/EffectsTests.scala), [PplTests.scala](cpsTests/src/main/scala/PplTests.scala)):
-  - Compiled with `-Xplugin:<cpsPlugin.jar>` and `-Ycheck:all`.
-  - **240 positive assertions** covering infix `A cps M` syntax & union-type branches (`Int | String cps String`), unannotated defs/lambdas, minimal/zero-annotation inference, zero-allocation `opaque type CPS` & `Escaped` nesting, CBV order (blocks, curried calls, varargs, string interpolation, reordered named args, field assignments, right-associative `::`), ICFP 2009 examples, Reverse-Mode AD (1st & Level-2 2nd derivatives), `while` loops (up to 1,000,000 iterations on the Appendix A fast path & Level-2 `while`), `try`/`catch`/`finally` (including nested & multi-shot), Guannan Wei-style CPS symbolic execution & abstract interpretation, overloaded/polymorphic call-site inference, separate compilation across TASTy, **Algebraic Effects & Handlers** (deep, shallow, Level-2 global vs. backtracking state, Level-3 3-effect tower), and **Probabilistic Programming** (exact discrete Bayes/Monty Hall, Importance Sampling, and multi-shot Sequential Monte Carlo particle filtering verified against an exact Kalman filter).
-- **`cpsNegTests`** ([NegativeTests.scala](cpsNegTests/src/main/scala/NegativeTests.scala)):
-  - Invokes the Scala 3 compiler (`dotty.tools.dotc.Driver`) with `-Xplugin:<cpsPlugin.jar>` and `-Ycheck:all` on **28 ill-typed CPS programs**, verifying every case fails cleanly with the expected diagnostic.
+---
 
-## Building and Running
+## Using the Plugin in Your Own Project (sbt)
 
-Requires a Scala 3 nightly (for `ResearchPlugin`) and JDK 17+.
+Requires **JDK 17+**, **sbt**, and **Scala `3.7.3-RC1-bin-20250728-95b37a7-NIGHTLY`** (Scala 3 `ResearchPlugin`s link against internal compiler APIs and require an exact Scala version match).
+
+### 1. Publish locally
+
+Clone this repository and publish `cps-lib` and `cps-plugin` to your local Ivy cache:
+
+```bash
+git clone https://github.com/TiarkRompf/scala3-cps-plugin.git
+cd scala3-cps-plugin
+sbt publishLocal
+```
+
+### 2. Configure your `build.sbt`
+
+```scala
+scalaVersion := "3.7.3-RC1-bin-20250728-95b37a7-NIGHTLY"
+
+libraryDependencies += "cps" %% "cps-lib" % "0.1.0-SNAPSHOT"
+addCompilerPlugin("cps" % "cps-plugin" % "0.1.0-SNAPSHOT" cross CrossVersion.full)
+```
+
+### 3. Write direct-style CPS code
+
+```scala
+import cps.*
+
+@main def hello(): Unit =
+  val n = reset {
+    1 + shift(k => k(k(10)))
+  }
+  println(n) // 12
+```
+
+## Running the Test Suites
+
+To build the plugin and run all positive (`240` assertions) and negative (`28` compiler-rejection tests) suites under `-Ycheck:all`:
 
 ```bash
 sbt "cpsTests/run" "cpsNegTests/run"
 ```
+
+---
+
+## Key Examples
+
+### 1. Basics, `A cps M` Syntax & Type Inference
+
+A computation of type `A cps M` produces a value of type `A` inside an enclosing `reset` with answer type `M`. The infix `cps` operator has precedence strictly between `=>` and `|`/`&`, so `A => B cps M` parses as `A => (B cps M)` and `Int | String cps String` parses as `(Int | String) cps String`:
+
+```scala
+import cps.*
+
+// Answer type & continuation parameter types are inferred automatically
+val r1 = reset { 1 + shift(k => k(k(10))) } // 12
+
+// Unannotated higher-order CPS function
+def twice(f: Int => Int cps Int, x: Int) = f(f(x))
+val r2 = reset { twice(x => shift(k => k(x + 1)), 10) } // 12
+
+// Covariant union types across `if` / `match` branches
+def chooseTag(b: Boolean): Int | String cps String =
+  if b then shift(k => k(42)) else "ok"
+```
+
+See [InferenceTests.scala](cpsTests/src/main/scala/InferenceTests.scala) and [EdgeCaseTests.scala](cpsTests/src/main/scala/EdgeCaseTests.scala).
+
+### 2. Backtracking & Coroutines
+
+Multi-shot continuations express nondeterminism directly without `for`/monad boilerplate:
+
+```scala
+import cps.*
+
+def choose[A, B](xs: List[A]): A cps List[B] = shift(k => xs.flatMap(k))
+def fail[B]: Nothing cps List[B]             = shift(_ => Nil)
+
+def pythagorean(n: Int): List[(Int, Int, Int)] = reset {
+  val a = choose((1 to n).toList)
+  val b = choose((a to n).toList)
+  val c = choose((b to n).toList)
+  if a * a + b * b == c * c then List((a, b, c)) else fail
+}
+
+pythagorean(15) // List((3,4,5), (5,12,13), (6,8,10), (9,12,15))
+```
+
+[Icfp2009Tests.scala](cpsTests/src/main/scala/Icfp2009Tests.scala) also includes lazy tree `Iterator`s (`sameFringe`), cooperative multitasking schedulers, async callback-to-direct-style, and Level-2 staged code motion.
+
+### 3. Reverse-Mode Automatic Differentiation (1st & 2nd Order)
+
+Following *"Shift/Reset the Ultimate Backpropagator"* (Wang et al., ICFP 2019), reverse-mode AD needs no tape — the JVM call stack / continuation **is** the backward pass:
+
+```scala
+import cps.*
+
+final class NumR(val x: Double, var d: Double = 0.0):
+  def +(that: NumR): NumR cps Unit = shift { k =>
+    val y = new NumR(this.x + that.x)
+    k(y)
+    this.d += y.d
+    that.d += y.d
+  }
+  def *(that: NumR): NumR cps Unit = shift { k =>
+    val y = new NumR(this.x * that.x)
+    k(y)
+    this.d += that.x * y.d
+    that.d += this.x * y.d
+  }
+
+def grad(f: NumR => NumR cps Unit)(x: Double): Double =
+  val z = new NumR(x)
+  reset { val out = f(z); out.d = 1.0 }
+  z.d
+
+// d/dx (x * x + x * x * x) at x = 3.0 => 2*3 + 3*9 = 33.0
+grad(x => x * x + x * x * x)(3.0) // 33.0
+```
+
+Using Level-2 CPS (`NumRR cps (Unit cps Unit)`), the exact same construction computes **second-order reverse-over-reverse derivatives** (Hessians) without changing user expressions. See [BackpropTests.scala](cpsTests/src/main/scala/BackpropTests.scala).
+
+### 4. Algebraic Effects & Multi-Effect Composition (CPS Hierarchy)
+
+Effects compose across levels of the CPS hierarchy with **no monad transformers** — outer effects are lifted automatically by the plugin. Changing the nesting order of `reset` handlers directly chooses between **global** and **backtracking** state:
+
+```scala
+import cps.*
+
+def get[S, R]: S cps (S => (S, R))             = shift(k => s => k(s)(s))
+def put[S, R](s: S): Unit cps (S => (S, R))    = shift(k => _ => k(())(s))
+def handleState[S, R](init: S)(body: => R cps (S => (S, R))): (S, R) =
+  reset[S => (S, R), S => (S, R)] { val r = body; (s: S) => (s, r) }(init)
+
+val (finalState, result) = handleState(10) {
+  val s = get
+  put(s + 5)
+  get * 2
+} // (15, 30)
+```
+
+See [EffectsTests.scala](cpsTests/src/main/scala/EffectsTests.scala) for deep vs. shallow resumable exceptions, Level-2 `State` + `Amb` in both handler orderings, and a Level-3 `Emit` + `State` + `Amb` tower.
+
+### 5. Direct-Style Probabilistic Programming
+
+Weighted multi-shot continuations support exact discrete Bayesian inference, importance sampling, and Sequential Monte Carlo (SMC) particle filtering over plain `while` loops:
+
+```scala
+import cps.*
+
+type Dist[R] = List[(R, Double)]
+
+def categorical[R, A](ws: List[(A, Double)]): A cps Dist[R] =
+  shift(k => ws.flatMap((a, p) => if p <= 0.0 then Nil else k(a).map((r, w) => (r, p * w))))
+
+def uniform[R, A](xs: List[A]): A cps Dist[R] =
+  categorical(xs.map(x => (x, 1.0 / xs.length)))
+
+def inferExact[R](model: => R cps Dist[R]): Map[R, Double] =
+  val grouped = reset[Dist[R], Dist[R]] { List((model, 1.0)) }.groupMapReduce(_._1)(_._2)(_ + _)
+  val total = grouped.values.sum
+  grouped.view.mapValues(_ / total).toMap
+
+// Monty Hall: switching wins with exact probability 2/3
+val winProb = inferExact[Boolean] {
+  val doors  = List(0, 1, 2)
+  val prize  = uniform(doors)
+  val choice = 0
+  val opened = uniform(doors.filter(d => d != prize && d != choice))
+  val switched = doors.find(d => d != choice && d != opened).get
+  switched == prize
+}(true) // 0.6666666666666666
+```
+
+See [PplTests.scala](cpsTests/src/main/scala/PplTests.scala) for Bayes nets, importance sampling, and an SMC particle filter verified against an exact Kalman filter.
+
+### 6. Imperative Control Flow (`while` and `try`/`catch`/`finally`)
+
+`while` loops and `try`/`catch`/`finally` work seamlessly across `shift`. Iterations that do not suspend dynamically execute as a native O(1)-stack JVM `while` loop with zero closure allocation:
+
+```scala
+import cps.*
+
+// 1,000,000 iterations with a single dynamic shift halfway through — O(1) stack!
+val sum = reset[Int, Int] {
+  var i = 0
+  var acc = 0
+  while i < 1_000_000 do
+    if i == 500_000 then acc += shift(k => k(10))
+    else acc += 1
+    i += 1
+  acc
+}
+```
+
+See [ControlFlowTests.scala](cpsTests/src/main/scala/ControlFlowTests.scala) and [SymExecTests.scala](cpsTests/src/main/scala/SymExecTests.scala) (CPS-driven symbolic execution & abstract interpretation).
+
+---
+
+## Repository Layout
+
+| Path | Description |
+| --- | --- |
+| [cpsLib/](cpsLib/src/main/scala/cps/CPS.scala) | Zero-allocation `opaque type CPS[M, +A]`, `A cps M` infix sugar, `shift`/`reset`/`lift`/`reify`, and control-flow combinators |
+| [cpsPlugin/](cpsPlugin/src/main/scala/cps/plugin/) | Scala 3 `ResearchPlugin` (`CpsPlugin`, `CpsTyperPhase`, `CpsTyper`) |
+| [cpsSeparateLib/](cpsSeparateLib/src/main/scala/cpsseplib/SeparateLib.scala) | Separate compilation & TASTy round-trip test library |
+| [cpsTests/](cpsTests/src/main/scala/CpsTests.scala) | Positive test & example suite (`240` assertions) |
+| [cpsNegTests/](cpsNegTests/src/main/scala/NegativeTests.scala) | Negative compiler-rejection test suite (`28` tests) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Detailed compiler & runtime architecture |

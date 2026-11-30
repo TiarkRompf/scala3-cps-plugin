@@ -6,7 +6,8 @@ lazy val root = project
   .in(file("."))
   .aggregate(cpsLib, cpsPlugin, cpsSeparateLib, cpsTests, cpsNegTests)
   .settings(
-    name := "scala3-cps-plugin"
+    name := "scala3-cps-plugin",
+    publish / skip := true
   )
 
 lazy val cpsLib = project
@@ -18,10 +19,10 @@ lazy val cpsLib = project
 
 lazy val cpsPlugin = project
   .in(file("cpsPlugin"))
-  .dependsOn(cpsLib)
   .settings(
     name := "cps-plugin",
-    libraryDependencies += "org.scala-lang" %% "scala3-compiler" % scalaVersion.value,
+    crossVersion := CrossVersion.full,
+    libraryDependencies += "org.scala-lang" %% "scala3-compiler" % scalaVersion.value % Provided,
     scalacOptions ++= Seq("-deprecation", "-feature")
   )
 
@@ -35,6 +36,7 @@ lazy val cpsSeparateLib = project
   .dependsOn(cpsLib)
   .settings(
     name := "cps-separate-lib",
+    publish / skip := true,
     Compile / scalacOptions ++= {
       val jar = (cpsPlugin / Compile / packageBin).value
       Seq(
@@ -52,6 +54,7 @@ lazy val cpsTests = project
   .dependsOn(cpsLib, cpsSeparateLib)
   .settings(
     name := "cps-tests",
+    publish / skip := true,
     Compile / scalacOptions ++= {
       val jar = (cpsPlugin / Compile / packageBin).value
       Seq(
@@ -66,9 +69,11 @@ lazy val cpsTests = project
 
 lazy val cpsNegTests = project
   .in(file("cpsNegTests"))
-  .dependsOn(cpsPlugin, cpsLib)
+  .dependsOn(cpsLib)
   .settings(
     name := "cps-neg-tests",
+    publish / skip := true,
+    libraryDependencies += "org.scala-lang" %% "scala3-compiler" % scalaVersion.value,
     scalacOptions ++= Seq("-deprecation", "-feature"),
     Compile / run / fork := true,
     Compile / run / javaOptions ++= {
