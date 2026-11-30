@@ -27,10 +27,10 @@ object EdgeCaseTests:
     log += tag
     x
 
-  private def lazyCps(runIt: Boolean, comp: => CPS[Int, Int]): CPS[Int, Int] =
+  private def lazyCps(runIt: Boolean, comp: => Int cps Int): Int cps Int =
     if runIt then comp else 0
 
-  private def lazyCpsPoly[M](runIt: Boolean, comp: => CPS[M, Int]): CPS[M, Int] =
+  private def lazyCpsPoly[M](runIt: Boolean, comp: => Int cps M): Int cps M =
     if runIt then comp else 0
 
   private def pureByName(runIt: Boolean, x: => Int): Int =

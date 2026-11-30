@@ -25,7 +25,7 @@ object PplTests:
 
   private type Dist[R] = List[(R, Double)]
 
-  private def categorical[R, A](weighted: List[(A, Double)]): CPS[Dist[R], A] =
+  private def categorical[R, A](weighted: List[(A, Double)]): A cps Dist[R] =
     shift[Dist[R], A] { k =>
       weighted.flatMap { (a, p) =>
         if p <= 0.0 then Nil
@@ -33,21 +33,21 @@ object PplTests:
       }
     }
 
-  private def bernoulli[R](p: Double): CPS[Dist[R], Boolean] =
+  private def bernoulli[R](p: Double): Boolean cps Dist[R] =
     categorical(List((true, p), (false, 1.0 - p)))
 
-  private def uniformDiscrete[R, A](xs: List[A]): CPS[Dist[R], A] =
+  private def uniformDiscrete[R, A](xs: List[A]): A cps Dist[R] =
     val p = 1.0 / xs.length.toDouble
     categorical(xs.map(x => (x, p)))
 
-  private def factor[R](weight: Double): CPS[Dist[R], Unit] =
+  private def factor[R](weight: Double): Unit cps Dist[R] =
     if weight <= 0.0 then shift[Dist[R], Unit](_ => Nil)
     else shift[Dist[R], Unit](k => k(()).map((r, w) => (r, w * weight)))
 
-  private def observe[R](cond: Boolean): CPS[Dist[R], Unit] =
+  private def observe[R](cond: Boolean): Unit cps Dist[R] =
     if cond then () else shift[Dist[R], Unit](_ => Nil)
 
-  private def inferExact[R](model: => CPS[Dist[R], R]): Map[R, Double] =
+  private def inferExact[R](model: => R cps Dist[R]): Map[R, Double] =
     val raw = reset[Dist[R], Dist[R]] { List((model, 1.0)) }
     val grouped = raw.groupMapReduce(_._1)(_._2)(_ + _)
     val total = grouped.values.sum
@@ -65,13 +65,13 @@ object PplTests:
     val z = (x - mu) / sigma
     -0.5 * z * z - math.log(sigma) - LogSqrt2Pi
 
-  private def sampleNormalIS[R](mu: Double, sigma: Double): CPS[IsM[R], Double] =
+  private def sampleNormalIS[R](mu: Double, sigma: Double): Double cps IsM[R] =
     shift[IsM[R], Double](k => (rng, lw) => k(mu + sigma * rng.nextGaussian())(rng, lw))
 
-  private def scoreIS[R](logW: Double): CPS[IsM[R], Unit] =
+  private def scoreIS[R](logW: Double): Unit cps IsM[R] =
     shift[IsM[R], Unit](k => (rng, lw) => k(())(rng, lw + logW))
 
-  private def importanceMean(numParticles: Int, seed: Long)(model: => CPS[IsM[Double], Double]): Double =
+  private def importanceMean(numParticles: Int, seed: Long)(model: => Double cps IsM[Double]): Double =
     val rng = new Random(seed)
     val vals = new Array[Double](numParticles)
     val logWs = new Array[Double](numParticles)
@@ -106,16 +106,16 @@ object PplTests:
 
   private type SmcM[R] = Random => Particle[R]
 
-  private def sampleNormalSmc[R](mu: Double, sigma: Double): CPS[SmcM[R], Double] =
+  private def sampleNormalSmc[R](mu: Double, sigma: Double): Double cps SmcM[R] =
     shift[SmcM[R], Double](k => rng => k(mu + sigma * rng.nextGaussian())(rng))
 
   /** Suspend the particle at a scoring checkpoint so the SMC driver can resample
    *  and clone high-weight continuations via multi-shot invocation of `k`.
    */
-  private def scoreSmc[R](logWeight: Double): CPS[SmcM[R], Unit] =
+  private def scoreSmc[R](logWeight: Double): Unit cps SmcM[R] =
     shift[SmcM[R], Unit](k => _ => Particle.Checkpoint(logWeight, rng => k(())(rng)))
 
-  private def runSmcMean(numParticles: Int, seed: Long)(model: => CPS[SmcM[Double], Double]): Double =
+  private def runSmcMean(numParticles: Int, seed: Long)(model: => Double cps SmcM[Double]): Double =
     val rng = new Random(seed)
     // Start all particles up to their first checkpoint (or Done)
     var particles = Array.fill(numParticles) {
@@ -257,7 +257,7 @@ object PplTests:
     check("PPL Exact (Monty Hall): P(Win | Stay) == 1/3", approxEq(montyHall(false)(true), 1.0 / 3.0, 1e-12), true)
 
     // 1d. Conditioned bounded geometric loop (using immutable loop state for multi-shot safety)
-    def geomLoop(flips: Int): CPS[Dist[Int], Int] =
+    def geomLoop(flips: Int): Int cps Dist[Int] =
       if flips >= 4 then flips
       else if bernoulli(0.5) then flips + 1
       else geomLoop(flips + 1)
@@ -324,7 +324,7 @@ object PplTests:
 
     // Direct-style recursive HMM so each multi-shot resampled continuation owns
     // immutable `(x, rem)` state rather than aliasing a shared mutable `var`.
-    def hmmStep(x: Double, rem: List[Double]): CPS[SmcM[Double], Double] = rem match
+    def hmmStep(x: Double, rem: List[Double]): Double cps SmcM[Double] = rem match
       case Nil => x
       case y :: rest =>
         val xNext = x + drift + sampleNormalSmc(0.0, procSigma)

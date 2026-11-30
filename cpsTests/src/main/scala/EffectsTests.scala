@@ -19,59 +19,59 @@ object EffectsTests:
   // ===========================================================================
 
   // --- Reader ---
-  private def ask[E, R]: CPS[E => R, E] =
+  private def ask[E, R]: E cps (E => R) =
     shift(k => env => k(env)(env))
 
-  private def handleReader[E, R](env: E)(body: => CPS[E => R, R]): R =
+  private def handleReader[E, R](env: E)(body: => R cps (E => R)): R =
     reset[E => R, E => R] {
       val r = body
       (_: E) => r
     }(env)
 
   // --- Emit / Writer ---
-  private def emit[O, R](o: O): CPS[(List[O], R), Unit] =
+  private def emit[O, R](o: O): Unit cps (List[O], R) =
     shift(k => { val (os, r) = k(()); (o :: os, r) })
 
-  private def handleEmit[O, R](body: => CPS[(List[O], R), R]): (List[O], R) =
+  private def handleEmit[O, R](body: => R cps (List[O], R)): (List[O], R) =
     reset[(List[O], R), (List[O], R)] {
       val r = body
       (Nil, r)
     }
 
   // --- State ---
-  private def get[S, R]: CPS[S => (S, R), S] =
+  private def get[S, R]: S cps (S => (S, R)) =
     shift(k => s => k(s)(s))
 
-  private def put[S, R](s: S): CPS[S => (S, R), Unit] =
+  private def put[S, R](s: S): Unit cps (S => (S, R)) =
     shift(k => _ => k(())(s))
 
-  private def modify[S, R](f: S => S): CPS[S => (S, R), Unit] =
+  private def modify[S, R](f: S => S): Unit cps (S => (S, R)) =
     val s = get[S, R]
     put[S, R](f(s))
 
-  private def handleState[S, R](init: S)(body: => CPS[S => (S, R), R]): (S, R) =
+  private def handleState[S, R](init: S)(body: => R cps (S => (S, R))): (S, R) =
     reset[S => (S, R), S => (S, R)] {
       val r = body
       (s: S) => (s, r)
     }(init)
 
   // --- Fail / Abort ---
-  private def fail[E, R, A](err: E): CPS[Either[E, R], A] =
+  private def fail[E, R, A](err: E): A cps Either[E, R] =
     shift(_ => Left(err))
 
-  private def handleFail[E, R](body: => CPS[Either[E, R], R]): Either[E, R] =
+  private def handleFail[E, R](body: => R cps Either[E, R]): Either[E, R] =
     reset[Either[E, R], Either[E, R]] {
       Right(body)
     }
 
   // --- Nondeterminism (Amb) ---
-  private def choose[R, A](xs: List[A]): CPS[List[R], A] =
+  private def choose[R, A](xs: List[A]): A cps List[R] =
     shift(k => xs.flatMap(k))
 
-  private def guard[R](cond: Boolean): CPS[List[R], Unit] =
+  private def guard[R](cond: Boolean): Unit cps List[R] =
     if cond then () else shift(_ => Nil)
 
-  private def handleAmb[R](body: => CPS[List[R], R]): List[R] =
+  private def handleAmb[R](body: => R cps List[R]): List[R] =
     reset[List[R], List[R]] {
       List(body)
     }
@@ -84,15 +84,15 @@ object EffectsTests:
     case Done(value: R)
     case BadInt(raw: String, resume: Int => ParseEff[R])
 
-  private def onBadInt[R](raw: String): CPS[ParseEff[R], Int] =
+  private def onBadInt[R](raw: String): Int cps ParseEff[R] =
     shift(k => ParseEff.BadInt(raw, k))
 
-  private def parseIntEff[R](s: String): CPS[ParseEff[R], Int] =
+  private def parseIntEff[R](s: String): Int cps ParseEff[R] =
     s.toIntOption match
       case Some(n) => n
       case None    => onBadInt(s)
 
-  private def sumParsed[R](inputs: List[String]): CPS[ParseEff[R], Int] =
+  private def sumParsed[R](inputs: List[String]): Int cps ParseEff[R] =
     var acc = 0
     var rem = inputs
     while rem.nonEmpty do
@@ -101,14 +101,14 @@ object EffectsTests:
     acc
 
   /** Deep handler: resumes EVERY `BadInt` with `default`. */
-  private def handleDeepDefault[R](default: Int)(body: => CPS[ParseEff[R], R]): R =
+  private def handleDeepDefault[R](default: Int)(body: => R cps ParseEff[R]): R =
     def run(step: ParseEff[R]): R = step match
       case ParseEff.Done(r)      => r
       case ParseEff.BadInt(_, k) => run(k(default))
     run(reset[ParseEff[R], ParseEff[R]] { ParseEff.Done(body) })
 
   /** Deep handler: aborts on the first `BadInt` returning `Left(raw)`. */
-  private def handleDeepAbort[R](body: => CPS[ParseEff[R], R]): Either[String, R] =
+  private def handleDeepAbort[R](body: => R cps ParseEff[R]): Either[String, R] =
     reset[ParseEff[R], ParseEff[R]] { ParseEff.Done(body) } match
       case ParseEff.Done(r)      => Right(r)
       case ParseEff.BadInt(s, _) => Left(s)
@@ -116,7 +116,7 @@ object EffectsTests:
   /** Shallow handler: recovers ONLY the first `BadInt` with `firstDefault`,
    *  then switches to an aborting handler for any subsequent `BadInt`.
    */
-  private def handleShallowFirstOnly[R](firstDefault: Int)(body: => CPS[ParseEff[R], R]): Either[String, R] =
+  private def handleShallowFirstOnly[R](firstDefault: Int)(body: => R cps ParseEff[R]): Either[String, R] =
     reset[ParseEff[R], ParseEff[R]] { ParseEff.Done(body) } match
       case ParseEff.Done(r) => Right(r)
       case ParseEff.BadInt(_, k) =>
@@ -129,9 +129,9 @@ object EffectsTests:
   // ===========================================================================
 
   // --- Level-1 Amb parameterized over an arbitrary outer effect `R2` ---
-  private def chooseL1[R2, R, A](xs: List[A]): CPS[CPS[R2, List[R]], A] =
-    shift[CPS[R2, List[R]], A] { k =>
-      def go(rem: List[A]): CPS[R2, List[R]] = rem match
+  private def chooseL1[R2, R, A](xs: List[A]): A cps (List[R] cps R2) =
+    shift[List[R] cps R2, A] { k =>
+      def go(rem: List[A]): List[R] cps R2 = rem match
         case Nil => Nil
         case h :: t =>
           val rs1 = k(h)
@@ -140,22 +140,22 @@ object EffectsTests:
       go(xs)
     }
 
-  private def guardL1[R2, R](cond: Boolean): CPS[CPS[R2, List[R]], Unit] =
-    if cond then () else shift[CPS[R2, List[R]], Unit](_ => shiftUnit(Nil))
+  private def guardL1[R2, R](cond: Boolean): Unit cps (List[R] cps R2) =
+    if cond then () else shift[List[R] cps R2, Unit](_ => shiftUnit(Nil))
 
   // --- Level-1 State parameterized over an arbitrary outer effect `R2` ---
-  private type StFn[R2, S, R] = S => CPS[R2, (S, R)]
+  private type StFn[R2, S, R] = S => (S, R) cps R2
 
-  private def getL1[R2, S, R]: CPS[CPS[R2, StFn[R2, S, R]], S] =
-    shift[CPS[R2, StFn[R2, S, R]], S] { k =>
+  private def getL1[R2, S, R]: S cps (StFn[R2, S, R] cps R2) =
+    shift[StFn[R2, S, R] cps R2, S] { k =>
       shiftUnit[R2, StFn[R2, S, R]] { (s: S) =>
         val fn = k(s)
         fn(s)
       }
     }
 
-  private def putL1[R2, S, R](sNew: S): CPS[CPS[R2, StFn[R2, S, R]], Unit] =
-    shift[CPS[R2, StFn[R2, S, R]], Unit] { k =>
+  private def putL1[R2, S, R](sNew: S): Unit cps (StFn[R2, S, R] cps R2) =
+    shift[StFn[R2, S, R] cps R2, Unit] { k =>
       shiftUnit[R2, StFn[R2, S, R]] { (_: S) =>
         val fn = k(())
         fn(sNew)
@@ -166,9 +166,9 @@ object EffectsTests:
   // 4. Level-3 Three-Effect Tower: Emit (L3) + State (L2) + Amb (L1)
   // ===========================================================================
 
-  private def chooseL1OverL2[R3, R2, R, A](xs: List[A]): CPS3[R3, R2, List[R], A] =
-    shift[CPS2[R3, R2, List[R]], A] { k =>
-      def go(rem: List[A]): CPS2[R3, R2, List[R]] = rem match
+  private def chooseL1OverL2[R3, R2, R, A](xs: List[A]): A cps (List[R] cps (R2 cps R3)) =
+    shift[List[R] cps (R2 cps R3), A] { k =>
+      def go(rem: List[A]): List[R] cps (R2 cps R3) = rem match
         case Nil => Nil
         case h :: t =>
           val rs1 = k(h)
@@ -177,8 +177,8 @@ object EffectsTests:
       go(xs)
     }
 
-  private def guardL1OverL2[R3, R2, R](cond: Boolean): CPS3[R3, R2, List[R], Unit] =
-    if cond then () else shift[CPS2[R3, R2, List[R]], Unit](_ => shiftUnit(Nil))
+  private def guardL1OverL2[R3, R2, R](cond: Boolean): Unit cps (List[R] cps (R2 cps R3)) =
+    if cond then () else shift[List[R] cps (R2 cps R3), Unit](_ => shiftUnit(Nil))
 
   def runAll(check: [A] => (String, A, A) => Unit): Unit =
 
@@ -255,7 +255,7 @@ object EffectsTests:
     type GlobalOut = Int => (Int, List[(Int, Int)])
     val rGlobalStateAmb: (Int, List[(Int, Int)]) =
       reset[GlobalOut, GlobalOut] {
-        val rs: List[(Int, Int)] = reset[CPS[GlobalOut, List[(Int, Int)]], List[(Int, Int)]] {
+        val rs: List[(Int, Int)] = reset[List[(Int, Int)] cps GlobalOut, List[(Int, Int)]] {
           put[Int, List[(Int, Int)]](10)                  // Level-2 State op, lifted automatically!
           val x = chooseL1[GlobalOut, (Int, Int), Int](List(1, 2, 3))
           val s = get[Int, List[(Int, Int)]]              // Level-2 State op, lifted automatically!
@@ -279,7 +279,7 @@ object EffectsTests:
     val rLocalStateAmb: List[(Int, Int)] =
       reset[LocalOut, LocalOut] {
         val stFn =
-          reset[CPS[LocalOut, StFn[LocalOut, Int, Int]], StFn[LocalOut, Int, Int]] {
+          reset[StFn[LocalOut, Int, Int] cps LocalOut, StFn[LocalOut, Int, Int]] {
             putL1[LocalOut, Int, Int](10)
             val x = choose[(Int, Int), Int](List(1, 2, 3)) // Level-2 Amb op, lifted automatically!
             val s = getL1[LocalOut, Int, Int]
@@ -308,9 +308,9 @@ object EffectsTests:
     val rTower3: L3Out =
       reset[L3Out, L3Out] {                                         // Level 3: Emit
         val stFn =
-          reset[CPS[L3Out, L2StFn], L2StFn] {                       // Level 2: State
+          reset[L2StFn cps L3Out, L2StFn] {                         // Level 2: State
             val results: List[Int] =
-              reset[CPS2[L3Out, L2StFn, List[Int]], List[Int]] {    // Level 1: Amb
+              reset[List[Int] cps (L2StFn cps L3Out), List[Int]] {  // Level 1: Amb
                 emit[String, (Int, List[Int])]("begin")             // L3 op (lifted twice!)
                 val x = chooseL1OverL2[L3Out, L2StFn, Int, Int](List(1, 2, 3))
                 val c = getL1[L3Out, Int, List[Int]]                // L2 op (lifted once!)

@@ -8,29 +8,29 @@ import cps.*
 object InferenceTests:
 
   // 1. Tail `shift` under annotated def — zero type args on `shift`
-  def select[M](b: Boolean, x: Int, y: Int): CPS[M, Int] =
+  def select[M](b: Boolean, x: Int, y: Int): Int cps M =
     shift(k => if b then k(x) else k(y))
 
-  def yieldVal(x: Int): CPS[List[Int], Unit] =
+  def yieldVal(x: Int): Unit cps List[Int] =
     shift(k => x :: k(()))
 
-  def emitRange(n: Int): CPS[List[Int], Unit] =
+  def emitRange(n: Int): Unit cps List[Int] =
     if n <= 0 then ()
     else
       yieldVal(n)
       emitRange(n - 1)
 
   // 2. Non-tail `shift` inside annotated def — `M` propagated from def, `A` inferred from `k(h)`
-  def sumCps(xs: List[Int]): CPS[Int, Int] = xs match
+  def sumCps(xs: List[Int]): Int cps Int = xs match
     case Nil    => 0
     case h :: t => shift(k => k(h)) + sumCps(t)
 
-  def prodCps(xs: List[Int]): CPS[Int, Int] = xs match
+  def prodCps(xs: List[Int]): Int cps Int = xs match
     case Nil    => 1
     case 0 :: _ => shift(_ => 0)
     case h :: t => h * prodCps(t)
 
-  def nondet(): CPS[Int, Int] =
+  def nondet(): Int cps Int =
     val a = shift(k => k(1) + k(10))
     val b = shift(k => k(2) + k(20))
     a + b
@@ -52,7 +52,7 @@ object InferenceTests:
       case None    => 100
   }
 
-  def twice(f: Int => CPS[Int, Int], x: Int) = f(f(x))
+  def twice(f: Int => Int cps Int, x: Int) = f(f(x))
 
   def over(x: Int): Int = x + 1
   def over(x: String): Int = x.length
@@ -145,10 +145,10 @@ object InferenceTests:
           case None    => 100
       }, 111)
 
-    // Level 2: level annotation ONLY on inner `reset[CPS[Int, Int], Int]`, zero on `shift_1`:
+    // Level 2: level annotation ONLY on inner `reset[Int cps Int, Int]`, zero on `shift_1`:
     check("infer: Level-2 direct-style shift_1 body without shift type args",
       reset {
-        val x = reset[CPS[Int, Int], Int] {
+        val x = reset[Int cps Int, Int] {
           val a = shift(k1 => k1(10) + k1(20))
           a + 1
         }
@@ -157,7 +157,7 @@ object InferenceTests:
 
     check("infer: Level-2 distinct answer types with unannotated shift_2",
       reset {
-        val x = reset[CPS[String, Int], Int] {
+        val x = reset[Int cps String, Int] {
           val a = shift(k => k(10))
           val b = shift(k2 => "[" + k2(20) + "]")
           a + b
@@ -167,7 +167,7 @@ object InferenceTests:
 
     check("infer: Level-2 polymorphic select without type args on select",
       reset {
-        val r = reset[CPS[String, Int], Int] {
+        val r = reset[Int cps String, Int] {
           val a = select(false, 10, 20)
           val b = shift(k2 => "{" + k2(a) + "}")
           b + 5

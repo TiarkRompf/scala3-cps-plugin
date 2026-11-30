@@ -13,63 +13,63 @@ import cps.*
 object BackpropTests:
 
   // -------------------------------------------------------------------------
-  // 1. First-order Reverse-Mode AD (`NumR`) — Level 1 `CPS[Unit, NumR]`
+  // 1. First-order Reverse-Mode AD (`NumR`) — Level 1 `NumR cps Unit`
   // -------------------------------------------------------------------------
 
   final class NumR(val x: Double, var d: Double = 0.0):
-    def +(that: NumR): CPS[Unit, NumR] = shift { k =>
+    def +(that: NumR): NumR cps Unit = shift { k =>
       val y = new NumR(this.x + that.x, 0.0)
       k(y)
       this.d += y.d
       that.d += y.d
     }
 
-    def -(that: NumR): CPS[Unit, NumR] = shift { k =>
+    def -(that: NumR): NumR cps Unit = shift { k =>
       val y = new NumR(this.x - that.x, 0.0)
       k(y)
       this.d += y.d
       that.d -= y.d
     }
 
-    def *(that: NumR): CPS[Unit, NumR] = shift { k =>
+    def *(that: NumR): NumR cps Unit = shift { k =>
       val y = new NumR(this.x * that.x, 0.0)
       k(y)
       this.d += that.x * y.d
       that.d += this.x * y.d
     }
 
-    def /(that: NumR): CPS[Unit, NumR] = shift { k =>
+    def /(that: NumR): NumR cps Unit = shift { k =>
       val y = new NumR(this.x / that.x, 0.0)
       k(y)
       this.d += y.d / that.x
       that.d -= (this.x * y.d) / (that.x * that.x)
     }
 
-    def unary_- : CPS[Unit, NumR] = shift { k =>
+    def unary_- : NumR cps Unit = shift { k =>
       val y = new NumR(-this.x, 0.0)
       k(y)
       this.d -= y.d
     }
 
-    def sin: CPS[Unit, NumR] = shift { k =>
+    def sin: NumR cps Unit = shift { k =>
       val y = new NumR(math.sin(this.x), 0.0)
       k(y)
       this.d += math.cos(this.x) * y.d
     }
 
-    def cos: CPS[Unit, NumR] = shift { k =>
+    def cos: NumR cps Unit = shift { k =>
       val y = new NumR(math.cos(this.x), 0.0)
       k(y)
       this.d -= math.sin(this.x) * y.d
     }
 
-    def exp: CPS[Unit, NumR] = shift { k =>
+    def exp: NumR cps Unit = shift { k =>
       val y = new NumR(math.exp(this.x), 0.0)
       k(y)
       this.d += y.x * y.d
     }
 
-    def sigmoid: CPS[Unit, NumR] = shift { k =>
+    def sigmoid: NumR cps Unit = shift { k =>
       val s = 1.0 / (1.0 + math.exp(-this.x))
       val y = new NumR(s, 0.0)
       k(y)
@@ -79,7 +79,7 @@ object BackpropTests:
   object NumR:
     def apply(x: Double): NumR = new NumR(x, 0.0)
 
-  def grad(f: NumR => CPS[Unit, NumR])(x: Double): Double =
+  def grad(f: NumR => NumR cps Unit)(x: Double): Double =
     val z = NumR(x)
     reset {
       val out = f(z)
@@ -87,7 +87,7 @@ object BackpropTests:
     }
     z.d
 
-  def grad2(f: (NumR, NumR) => CPS[Unit, NumR])(x: Double, y: Double): (Double, Double) =
+  def grad2(f: (NumR, NumR) => NumR cps Unit)(x: Double, y: Double): (Double, Double) =
     val zx = NumR(x)
     val zy = NumR(y)
     reset {
@@ -96,11 +96,11 @@ object BackpropTests:
     }
     (zx.d, zy.d)
 
-  def powR(x: NumR, n: Int): CPS[Unit, NumR] =
+  def powR(x: NumR, n: Int): NumR cps Unit =
     if n == 0 then NumR(1.0)
     else x * powR(x, n - 1)
 
-  def relu(x: NumR): CPS[Unit, NumR] =
+  def relu(x: NumR): NumR cps Unit =
     if x.x > 0.0 then x else NumR(0.0)
 
   // -------------------------------------------------------------------------
@@ -109,21 +109,21 @@ object BackpropTests:
   // -------------------------------------------------------------------------
 
   final class NumRR(val x: NumR, var d: NumR):
-    def +(that: NumRR): CPS[CPS[Unit, Unit], NumRR] = shift { k =>
+    def +(that: NumRR): NumRR cps (Unit cps Unit) = shift { k =>
       val y = new NumRR(this.x + that.x, NumR(0.0))
       k(y)
       this.d = this.d + y.d
       that.d = that.d + y.d
     }
 
-    def *(that: NumRR): CPS[CPS[Unit, Unit], NumRR] = shift { k =>
+    def *(that: NumRR): NumRR cps (Unit cps Unit) = shift { k =>
       val y = new NumRR(this.x * that.x, NumR(0.0))
       k(y)
       this.d = this.d + that.x * y.d
       that.d = that.d + this.x * y.d
     }
 
-    def sin: CPS[CPS[Unit, Unit], NumRR] = shift { k =>
+    def sin: NumRR cps (Unit cps Unit) = shift { k =>
       val y = new NumRR(this.x.sin, NumR(0.0))
       k(y)
       this.d = this.d + this.x.cos * y.d
@@ -133,12 +133,12 @@ object BackpropTests:
     def apply(x: Double): NumRR = new NumRR(NumR(x), NumR(0.0))
 
   /** Reverse-over-reverse: returns `(f'(x), f''(x))` using Level-2 CPS. */
-  def grad1And2(f: NumRR => CPS[CPS[Unit, Unit], NumRR])(x: Double): (Double, Double) =
+  def grad1And2(f: NumRR => NumRR cps (Unit cps Unit))(x: Double): (Double, Double) =
     val zx = NumR(x)
     var d1 = 0.0
     reset {
       val zxx = new NumRR(zx, NumR(0.0))
-      reset[CPS[Unit, Unit], Unit] {
+      reset[Unit cps Unit, Unit] {
         val out = f(zxx)
         out.d = NumR(1.0)
       }
@@ -189,7 +189,7 @@ object BackpropTests:
 
     // Gradient descent: fit y = 3x + 2 from data points using reverse-mode AD
     val data = List((0.0, 2.0), (1.0, 5.0), (2.0, 8.0), (3.0, 11.0))
-    def mseLoss(w: NumR, b: NumR, pts: List[(Double, Double)]): CPS[Unit, NumR] = pts match
+    def mseLoss(w: NumR, b: NumR, pts: List[(Double, Double)]): NumR cps Unit = pts match
       case Nil => NumR(0.0)
       case (xi, yi) :: rest =>
         val err = (w * NumR(xi) + b) - NumR(yi)

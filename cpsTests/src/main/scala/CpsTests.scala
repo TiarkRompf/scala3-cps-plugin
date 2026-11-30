@@ -21,16 +21,16 @@ object CpsTests:
     logBuf += tag
     x
 
-  private def bing(x: Int): CPS[Int, Int] =
+  private def bing(x: Int): Int cps Int =
     shiftUnit(trace(s"bing($x)", x))
 
-  private def bingLog(tag: String, x: Int): CPS[Int, Int] =
+  private def bingLog(tag: String, x: Int): Int cps Int =
     shiftUnit(trace(tag, x))
 
-  private def bingBool(tag: String, b: Boolean): CPS[Boolean, Boolean] =
+  private def bingBool(tag: String, b: Boolean): Boolean cps Boolean =
     shiftUnit(trace(tag, b))
 
-  private def polyBing[M](x: Int): CPS[M, Int] =
+  private def polyBing[M](x: Int): Int cps M =
     shiftUnit(trace(s"pbing($x)", x))
 
   private var passed = 0
@@ -64,10 +64,10 @@ object CpsTests:
   def test3() = 1 + bing(50)
 
   // -------------------------------------------------------------------------
-  // 2. Direct-style tail under expected CPS[M, A]
+  // 2. Direct-style tail under expected `A cps M`
   // -------------------------------------------------------------------------
 
-  def makeAdder(): CPS[Int, Int => Int] =
+  def makeAdder(): (Int => Int) cps Int =
     val n = bing(10)
     x => x + n
 
@@ -75,7 +75,7 @@ object CpsTests:
   // 3. Polymorphic answer type & tower depth (System F)
   // -------------------------------------------------------------------------
 
-  def select[M](b: Boolean, x: Int, y: Int): CPS[M, Int] =
+  def select[M](b: Boolean, x: Int, y: Int): Int cps M =
     shift[M, Int](k => if b then k(x) else k(y))
 
   class Adder(base: Int):
@@ -93,27 +93,27 @@ object CpsTests:
   def over(x: Int): Int = x + 1
   def over(x: String): Int = x.length
 
-  def sumCps(xs: List[Int]): CPS[Int, Int] = xs match
+  def sumCps(xs: List[Int]): Int cps Int = xs match
     case Nil    => 0
     case h :: t => shift[Int, Int](k => k(h)) + sumCps(t)
 
-  def prodCps(xs: List[Int]): CPS[Int, Int] = xs match
+  def prodCps(xs: List[Int]): Int cps Int = xs match
     case Nil    => 1
     case 0 :: _ => shift[Int, Int](_ => 0)
     case h :: t => trace(s"mul($h)", h) * prodCps(t)
 
-  def twice(f: Int => CPS[Int, Int], x: Int) = f(f(x))
+  def twice(f: Int => Int cps Int, x: Int) = f(f(x))
 
-  def yieldVal(x: Int): CPS[List[Int], Unit] =
+  def yieldVal(x: Int): Unit cps List[Int] =
     shift[List[Int], Unit](k => x :: k(()))
 
-  def emitRange(n: Int): CPS[List[Int], Unit] =
+  def emitRange(n: Int): Unit cps List[Int] =
     if n <= 0 then ()
     else
       yieldVal(n)
       emitRange(n - 1)
 
-  def composeCps[M, A, B, C](f: A => CPS[M, B], g: B => CPS[M, C]): A => CPS[M, C] =
+  def composeCps[M, A, B, C](f: A => B cps M, g: B => C cps M): A => C cps M =
     (a: A) => g(f(a))
 
   // -------------------------------------------------------------------------
@@ -301,8 +301,8 @@ object CpsTests:
     // 8. Full CPS Hierarchy: Level 2 & Level 3
     val rLvl2Shift1Abort = reset {
       val x = reset {
-        val a = shift[CPS[Int, Int], Int](k => k(10))
-        val b = shift[CPS[Int, Int], Int](_ => shiftUnit(99))
+        val a = shift[Int cps Int, Int](k => k(10))
+        val b = shift[Int cps Int, Int](_ => shiftUnit(99))
         a + b
       }
       x * 2
@@ -311,7 +311,7 @@ object CpsTests:
 
     val rLvl2Shift2Abort = reset {
       val x = reset {
-        val a = shift[CPS[Int, Int], Int](k => k(10))
+        val a = shift[Int cps Int, Int](k => k(10))
         val b = shift[Int, Int](_ => 99)
         a + b
       }
@@ -321,7 +321,7 @@ object CpsTests:
 
     val rLvl2Shift2Capture = reset {
       val x = reset {
-        val a = shift[CPS[Int, Int], Int](k => k(10))
+        val a = shift[Int cps Int, Int](k => k(10))
         val b = shift[Int, Int](k2 => k2(20) + 1000)
         a + b
       }
@@ -331,7 +331,7 @@ object CpsTests:
 
     val rLvl2DirectShiftBody = reset {
       val x = reset {
-        val a = shift[CPS[Int, Int], Int](k1 => k1(10) + k1(20))
+        val a = shift[Int cps Int, Int](k1 => k1(10) + k1(20))
         a + 1
       }
       x * 2
@@ -340,7 +340,7 @@ object CpsTests:
 
     val rLvl2DistinctAns = reset {
       val x = reset {
-        val a = shift[CPS[String, Int], Int](k => k(10))
+        val a = shift[Int cps String, Int](k => k(10))
         val b = shift[String, Int](k2 => "[" + k2(20) + "]")
         a + b
       }
@@ -351,9 +351,9 @@ object CpsTests:
     val rLvl3 = reset {
       val r2 = reset {
         val r1 = reset {
-          val a = shift[CPS[CPS[Int, Int], Int], Int](k1 => k1(1)) // Level 3 (shift_1)
-          val b = shift[CPS[Int, Int], Int](k2 => k2(10))          // Level 2 (shift_2, 1-step lift)
-          val c = shift[Int, Int](k3 => k3(100) + 10000)           // Level 1 (shift_3, 2-step lift)
+          val a = shift[Int cps (Int cps Int), Int](k1 => k1(1)) // Level 3 (shift_1)
+          val b = shift[Int cps Int, Int](k2 => k2(10))          // Level 2 (shift_2, 1-step lift)
+          val c = shift[Int, Int](k3 => k3(100) + 10000)         // Level 1 (shift_3, 2-step lift)
           a + b + c
         }
         r1 * 2
@@ -370,23 +370,23 @@ object CpsTests:
 
     val rPolyLvl2 = reset {
       val r = reset {
-        val a = select[CPS[Int, Int]](true, 10, 20)
+        val a = select[Int cps Int](true, 10, 20)
         val b = shift[Int, Int](k2 => k2(a) + 100)
         b + 1
       }
       r * 2
     }
-    check("polymorphic select[CPS[Int, Int]] at Level 2", rPolyLvl2, 122)
+    check("polymorphic select[Int cps Int] at Level 2", rPolyLvl2, 122)
 
     val rPolyLvl2Str = reset {
       val r = reset {
-        val a = select[CPS[String, Int]](false, 10, 20)
+        val a = select[Int cps String](false, 10, 20)
         val b = shift[String, Int](k2 => "{" + k2(a) + "}")
         b + 5
       }
       s"v=$r"
     }
-    check("polymorphic select[CPS[String, Int]] at Level 2", rPolyLvl2Str, "{v=25}")
+    check("polymorphic select[Int cps String] at Level 2", rPolyLvl2Str, "{v=25}")
 
     // 10. Stress tests: shadowing, overloads, recursion, HOFs, local defs,
     //     Nothing abort, generators, composeCps, shift in cond / scrutinee
@@ -446,8 +446,8 @@ object CpsTests:
 
     val rComposeLvl2 = reset {
       val r = reset {
-        val fg = composeCps[CPS[Int, Int], Int, Int, Int](
-          x => shift[CPS[Int, Int], Int](k => k(x + 1)),
+        val fg = composeCps[Int cps Int, Int, Int, Int](
+          x => shift[Int cps Int, Int](k => k(x + 1)),
           y => shift[Int, Int](k2 => k2(y * 3) + 1000)
         )
         fg(10)

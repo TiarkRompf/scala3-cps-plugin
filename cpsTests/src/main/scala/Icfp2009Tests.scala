@@ -23,10 +23,10 @@ object Icfp2009Tests:
   case object Done extends Step[Nothing]
   final case class Yield[A](head: A, next: () => Step[A]) extends Step[A]
 
-  def emit[A](x: A): CPS[Step[A], Unit] =
+  def emit[A](x: A): Unit cps Step[A] =
     shift(k => Yield(x, () => k(())))
 
-  def walk[A](t: Tree[A], visited: ListBuffer[A]): CPS[Step[A], Unit] = t match
+  def walk[A](t: Tree[A], visited: ListBuffer[A]): Unit cps Step[A] = t match
     case Tree.Leaf(v) =>
       visited += v
       emit(v)
@@ -61,10 +61,10 @@ object Icfp2009Tests:
   // 2. Nondeterminism & backtracking (choose / fail / Pythagorean triples)
   // -------------------------------------------------------------------------
 
-  def choose[A, B](xs: List[A]): CPS[List[B], A] =
+  def choose[A, B](xs: List[A]): A cps List[B] =
     shift(k => xs.flatMap(k))
 
-  def fail[B]: CPS[List[B], Nothing] =
+  def fail[B]: Nothing cps List[B] =
     shift(_ => Nil)
 
   def pythagorean(n: Int): List[(Int, Int, Int)] = reset {
@@ -81,8 +81,8 @@ object Icfp2009Tests:
 
   class Scheduler:
     private val queue = new mutable.Queue[() => Unit]
-    def yieldNow(): CPS[Unit, Unit] = shift(k => queue.enqueue(() => k(())))
-    def spawn(body: CPS[Unit, Unit]): Unit = queue.enqueue(() => reset(body))
+    def yieldNow(): Unit cps Unit = shift(k => queue.enqueue(() => k(())))
+    def spawn(body: Unit cps Unit): Unit = queue.enqueue(() => reset(body))
     def runAll(): Unit =
       while queue.nonEmpty do
         queue.dequeue()()
@@ -92,7 +92,7 @@ object Icfp2009Tests:
     private val pending = new mutable.Queue[() => Unit]
     def fetchAsync(id: Int)(cb: String => Unit): Unit =
       pending.enqueue(() => cb(s"item#$id"))
-    def awaitFetch(id: Int): CPS[Unit, String] =
+    def awaitFetch(id: Int): String cps Unit =
       shift(k => fetchAsync(id)(k))
     def drain(): Unit =
       while pending.nonEmpty do
@@ -103,11 +103,11 @@ object Icfp2009Tests:
   //    Including right-associative `::` evaluation order!
   // -------------------------------------------------------------------------
 
-  def mapCps[M, A, B](xs: List[A])(f: A => CPS[M, B]): CPS[M, List[B]] = xs match
+  def mapCps[M, A, B](xs: List[A])(f: A => B cps M): List[B] cps M = xs match
     case Nil    => Nil
     case h :: t => f(h) :: mapCps(t)(f)
 
-  def foldLeftCps[M, A, B](xs: List[A], z: B)(f: (B, A) => CPS[M, B]): CPS[M, B] = xs match
+  def foldLeftCps[M, A, B](xs: List[A], z: B)(f: (B, A) => B cps M): B cps M = xs match
     case Nil    => z
     case h :: t => foldLeftCps(t, f(z, h))(f)
 
@@ -115,10 +115,10 @@ object Icfp2009Tests:
   // 5. Filinski's Monadic Reflection: Option & Either short-circuiting
   // -------------------------------------------------------------------------
 
-  def reflectOpt[A, B](opt: Option[A]): CPS[Option[B], A] =
+  def reflectOpt[A, B](opt: Option[A]): A cps Option[B] =
     shift(k => opt.flatMap(k))
 
-  def reflectEither[E, A, B](e: Either[E, A]): CPS[Either[E, B], A] =
+  def reflectEither[E, A, B](e: Either[E, A]): A cps Either[E, B] =
     shift(k => e.flatMap(k))
 
   // -------------------------------------------------------------------------
@@ -127,13 +127,13 @@ object Icfp2009Tests:
 
   type StateAns[S, R] = S => (S, R)
 
-  def getS[S, R]: CPS[StateAns[S, R], S] =
+  def getS[S, R]: S cps StateAns[S, R] =
     shift(k => s => k(s)(s))
 
-  def putS[S, R](s: S): CPS[StateAns[S, R], Unit] =
+  def putS[S, R](s: S): Unit cps StateAns[S, R] =
     shift(k => _ => k(())(s))
 
-  def runState[S, R](init: S)(body: CPS[StateAns[S, R], R]): (S, R) =
+  def runState[S, R](init: S)(body: R cps StateAns[S, R]): (S, R) =
     body.run(r => s => (s, r))(init)
 
   // -------------------------------------------------------------------------
@@ -148,7 +148,7 @@ object Icfp2009Tests:
     case Let(name: String, rhs: Exp, body: Exp)
     case Lam(param: String, body: Exp)
 
-  def letBind(name: String, rhs: Exp): CPS[Exp, Exp] =
+  def letBind(name: String, rhs: Exp): Exp cps Exp =
     shift(k => Exp.Let(name, rhs, k(Exp.Var(name))))
 
   // -------------------------------------------------------------------------
@@ -301,7 +301,7 @@ object Icfp2009Tests:
 
     // Level-2 CPS hierarchy: code-motion hoisting invariant Let OUTSIDE a generated Lam!
     val hoisted = reset {
-      val body = reset[CPS[Exp, Exp], Exp] {
+      val body = reset[Exp cps Exp, Exp] {
         // shift_2: hoists invariant computation outside the lambda
         val inv = letBind("c", Add(Lit(10), Lit(20)))
         // shift_1: binds dependent computation inside the lambda

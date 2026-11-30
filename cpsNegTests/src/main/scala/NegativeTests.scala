@@ -135,21 +135,21 @@ object NegativeTests:
         |import cps.*
         |object Neg11:
         |  def bad(): Int = reset[Int, Int] {
-        |    val a = shift[CPS[Int, Int], Int](k => k(10))
+        |    val a = shift[Int cps Int, Int](k => k(10))
         |    a + 1
         |  }
       """.stripMargin,
       expectedErrorSubstrings = List("Required: cps.CPS[Int, Int]")
     ),
     NegCase(
-      name = "incompatible Level-2 answer types (CPS[String, Int] vs CPS[Int, Int])",
+      name = "incompatible Level-2 answer types (Int cps String vs Int cps Int)",
       code = """
         |import cps.*
         |object Neg12:
         |  def bad() = reset {
         |    val x = reset {
-        |      val a = shift[CPS[String, Int], Int](k => k(10))
-        |      val b = shift[CPS[Int, Int], Int](k => k(20))
+        |      val a = shift[Int cps String, Int](k => k(10))
+        |      val b = shift[Int cps Int, Int](k => k(20))
         |      a + b
         |    }
         |    x
@@ -334,7 +334,7 @@ object NegativeTests:
       code = """
         |import cps.*
         |object Neg28:
-        |  def bad(): CPS[Int, Int] =
+        |  def bad(): Int cps Int =
         |    return shiftUnit[Int, Int](1)
       """.stripMargin,
       expectedErrorSubstrings = List("`return` expressions are not supported inside CPS computations")

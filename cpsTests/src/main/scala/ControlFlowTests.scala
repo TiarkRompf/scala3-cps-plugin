@@ -79,7 +79,7 @@ object ControlFlowTests:
     var condStep = 0
     val condLog = new ListBuffer[Int]
     val whileCpsCond: Int = reset {
-      def nextCond(): CPS[Int, Boolean] = shift { k =>
+      def nextCond(): Boolean cps Int = shift { k =>
         condStep += 1
         k(condStep <= 4)
       }
@@ -92,13 +92,13 @@ object ControlFlowTests:
 
     // 1.6 Both `cond` and `body` in CPS (including Level-2 `while` loop!)
     val whileLvl2: Int = reset {
-      val inner = reset[CPS[Int, Int], Int] {
+      val inner = reset[Int cps Int, Int] {
         var i = 0
         var acc = 0
         while i < 5 do
           val stepVal =
             if i == 3 then shift[Int, Int](k2 => k2(100) + 1000) // shift_2 inside Level-2 while!
-            else shift[CPS[Int, Int], Int](k1 => k1(i))          // shift_1 inside Level-2 while!
+            else shift[Int cps Int, Int](k1 => k1(i))            // shift_1 inside Level-2 while!
           acc += stepVal
           i += 1
         acc

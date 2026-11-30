@@ -127,14 +127,14 @@ object SymExecTests:
   // CPS effect: state + nondeterministic path collecting semantics
   type SymAns[R] = SymState => List[(SymState, R)]
 
-  def getSt[R]: CPS[SymAns[R], SymState] =
+  def getSt[R]: SymState cps SymAns[R] =
     shift(k => st => k(st)(st))
 
-  def putSt[R](st: SymState): CPS[SymAns[R], Unit] =
+  def putSt[R](st: SymState): Unit cps SymAns[R] =
     shift(k => _ => k(())(st))
 
   /** Fork execution on a symbolic condition, pruning unsatisfiable branches. */
-  def forkCond[R](cond: Cond): CPS[SymAns[R], Boolean] =
+  def forkCond[R](cond: Cond): Boolean cps SymAns[R] =
     shift { k => st =>
       val tPc = cond :: st.pc
       val fPc = cond.negate :: st.pc
@@ -143,7 +143,7 @@ object SymExecTests:
       tRes ++ fRes
     }
 
-  def runSym[R](initEnv: Map[String, SVal])(body: CPS[SymAns[R], R]): List[(SymState, R)] =
+  def runSym[R](initEnv: Map[String, SVal])(body: R cps SymAns[R]): List[(SymState, R)] =
     body.run(r => st => List((st, r)))(SymState(initEnv, Nil, Nil))
 
   def evalVal(e: Expr, env: Map[String, SVal]): SVal = e match
@@ -159,7 +159,7 @@ object SymExecTests:
     case _             => sys.error(s"Not a boolean condition: $e")
 
   /** Direct-style symbolic execution interpreter (uses `while` + `forkCond`!). */
-  def execStmt(s: Stmt): CPS[SymAns[Unit], Unit] = s match
+  def execStmt(s: Stmt): Unit cps SymAns[Unit] = s match
     case Stmt.Skip => ()
     case Stmt.Assign(name, rhs) =>
       val st = getSt
@@ -205,7 +205,7 @@ object SymExecTests:
     case VSign(s: Sign)
     case VClo(param: String, body: AExpr, env: Map[String, AVal])
 
-  def chooseSign[R](signs: Set[Sign]): CPS[Set[R], Sign] =
+  def chooseSign[R](signs: Set[Sign]): Sign cps Set[R] =
     shift(k => signs.flatMap(k))
 
   def absNeg(s: Sign): Sign = s match
@@ -227,7 +227,7 @@ object SymExecTests:
     case (Sign.Neg, Sign.Neg)            => Sign.Pos
     case _                               => Sign.Neg
 
-  def evalAbs(e: AExpr, env: Map[String, AVal]): CPS[Set[Sign], AVal] = e match
+  def evalAbs(e: AExpr, env: Map[String, AVal]): AVal cps Set[Sign] = e match
     case AExpr.ALit(n) =>
       val s = if n < 0 then Sign.Neg else if n == 0 then Sign.Zero else Sign.Pos
       AVal.VSign(s)
@@ -259,7 +259,7 @@ object SymExecTests:
       evalAbs(body, cloEnv.updated(param, v))
 
   def analyzeSign(e: AExpr, inputs: Map[String, Set[Sign]]): Set[Sign] = reset {
-    def bindInputs(rem: List[(String, Set[Sign])], env: Map[String, AVal]): CPS[Set[Sign], Map[String, AVal]] =
+    def bindInputs(rem: List[(String, Set[Sign])], env: Map[String, AVal]): Map[String, AVal] cps Set[Sign] =
       rem match
         case Nil => env
         case (name, domain) :: rest =>
